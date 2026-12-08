@@ -366,7 +366,13 @@ const Engine = (() => {
    * phaseOverride: 锁定网格起点（通缝对齐用），给了就不再做 1/3 调整
    * 返回 { segments:[{start,width,cut}], phase, cutLeft, cutRight, adjusted, narrow } */
   const layoutAxis = (L, t, g, mode, phaseOverride) => {
-    if (!(L > 0) || !(t > 0)) return { segments:[], phase:0, step:0, cutLeft:null, cutRight:null, adjusted:false, narrow:false };
+    /* 参数坏了必须在进循环之前拦住：p = t + g 一旦是 NaN，
+     * 下面 for (;;) 的退出条件（s0 >= L）永远不成立，整页直接卡死。
+     * 老存档可能没有 settings.grout，外部调用也可能传 undefined —— 留缝按 0 算。 */
+    L = Number(L); t = Number(t);
+    if (!(L > 0) || !(t > 0) || !Number.isFinite(L) || !Number.isFinite(t)) return { segments:[], phase:0, step:0, cutLeft:null, cutRight:null, adjusted:false, narrow:false };
+    const gNum = Number(g);
+    g = (Number.isFinite(gNum) && gNum >= 0) ? gNum : 0;
     const p = t + g;
     if (L < t) { // 墙比一块砖还窄：一整块裁砖覆盖
       return { segments:[{ start:0, width:L, cut:true }], phase:0, step:p, cutLeft:L, cutRight:L, adjusted:false, narrow:true };
@@ -1661,6 +1667,9 @@ function load(){
     if (!raw) return null;
     const d = JSON.parse(raw);
     if (!d || !d.settings || !Array.isArray(d.cards)) return null;
+    // 缺 grout 的老存档会让 layoutAxis 里的排砖循环退化成死循环：读档时先补一个合法值
+    const grout = Number(d.settings.grout);
+    d.settings.grout = (Number.isFinite(grout) && grout >= 0) ? grout : 2;
     return d;
   } catch(e){ return null; }
 }

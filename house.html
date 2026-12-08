@@ -1694,13 +1694,13 @@ function renderRoomTiles(plan){
     const r = state.rooms.find(x => x.id === box.dataset.room);
     if (!r) return;
     const row = box.parentElement;
-    const old = row && $(".rt-pick", row);
-    if (old) old.remove();
+    // 同一个 .room-row 里属于这间房的那个选择器。按房号找，别按"行里第一个"。
+    const old = row && $$(".rt-pick", row).find((p) => p.dataset.room === r.id);
     box.innerHTML = "";
 
     const z = zoneOf(r.id);
     // 分区还没算出来（长宽填一半、房间重叠…）就先不显示，别瞎猜一个规格给他看
-    if (!z) return;
+    if (!z) { if (old) old.remove(); return; }
     const t = z.spec || state.settings.floorTile;
     const mine = Engine.specOf(state.settings, r.id);
     const isOwner = z.specRoomId === r.id;
@@ -1733,11 +1733,21 @@ function renderRoomTiles(plan){
     };
     box.appendChild(btn);
 
-    if (!open) return;
-    if (!canSet) { box.appendChild(whyFollow(r, z, mine)); return; }
+    if (!open) { if (old) old.remove(); return; }
+    if (!canSet) { if (old) old.remove(); box.appendChild(whyFollow(r, z, mine)); return; }
     /* 选择器挂在 .room-tile **外面**：上面那句 box.innerHTML = "" 会反复清空这一块，
-     * 而选择器里有正在打字的输入框。 */
+     * 而选择器里有正在打字的输入框。
+     * 而且**能留就留**：update() 每敲一个字都会跑到这儿，无条件重建等于把正在打字的那一格
+     * 拆掉——光标跳走、刚敲的半截数字消失。只有房号 / 同区房间 / 全屋默认变了才重建，
+     * 高亮和数值交给 syncTilePicker 就地同步。
+     * 这里**故意不把"谁是定砖房"算进 key**：第一次把尺寸填全时，定砖房会从"无"变成这间房，
+     * 那一下重建正好会拆掉还在打字的输入框；变成定砖房之后，选择器里那段提示语依然成立。 */
+    const def = state.settings.floorTile;
+    const key = [r.id, (z.rooms || []).join(","), def.w, def.h].join("|");
+    if (old && old.dataset.key === key) { syncTilePicker(old); return; }
+    if (old) old.remove();
     const pick = buildTilePicker(r, z, isOwner);
+    pick.dataset.key = key;
     syncTilePicker(pick);
     row.appendChild(pick);
   });
@@ -1800,21 +1810,25 @@ function buildTilePicker(r, z, isOwner){
   wrap.appendChild(el("p", "set-hint", "选一个常用规格，或者在下面自己填长边、短边（毫米）："));
   const box = el("div", "custom-inputs");
   box.style.display = "grid";
-  // cur 只在这儿攒：两边都填了才写进存档。半套尺寸（填了长没填短）会被 specOf
-  // 当脏数据丢掉，与其留个看不懂的中间态，不如明说"还没生效"。
-  const cur = { w:0, h:0 };
-  [["长边","w"],["短边","h"]].forEach(([lab, k]) => {
+  /* 两个框的值**直接读 DOM**，不再另存一份 cur：
+   * 选择器会被原地保留（见 renderRoomTiles 的 key），点了预设 chip 以后是
+   * syncTilePicker 往框里写新值——另存的 cur 不跟着变就会张冠李戴（框里显示 800，
+   * 提交的却是旧值）。框里显示什么就按什么提交，UI 和存档永远一致。
+   * 两边都填好才写进存档（半套尺寸会被 specOf 当脏数据丢掉）；清空某一格只是
+   * "还没填完"，**不是**要删规格——想回到全屋默认，点上面那个「全屋默认」chip。 */
+  const ins = [];
+  ["长边","短边"].forEach((lab) => {
     const f = el("label", "field mini");
     f.appendChild(el("span", null, lab));
     const inp = el("input");
     inp.type = "text"; inp.inputMode = "numeric"; inp.placeholder = "如 600";
     inp.addEventListener("input", () => {
-      const v = parseMM(inp.value);
-      cur[k] = (v > 0) ? v : 0;
-      if (cur.w > 0 && cur.h > 0) setRoomSpec(r.id, "custom", cur.w, cur.h);
-      else dropRoomSpec(r.id);
+      const w = parseMM(ins[0].value);
+      const h = parseMM(ins[1].value);
+      if (w > 0 && h > 0) setRoomSpec(r.id, "custom", w, h);
       save(); renderRoomTiles(planCache); update();
     });
+    ins.push(inp);
     f.appendChild(inp);
     box.appendChild(f);
   });
